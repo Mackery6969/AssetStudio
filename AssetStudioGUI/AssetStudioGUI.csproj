@@ -4,6 +4,8 @@
 		<OutputType>WinExe</OutputType>
 		<TargetFrameworks>net472;net5.0-windows;net6.0-windows</TargetFrameworks>
 		<UseWindowsForms>true</UseWindowsForms>
+		<!-- Lets the project restore on Linux, e.g. GitHub dependency submission and Dependabot. -->
+		<EnableWindowsTargeting>true</EnableWindowsTargeting>
 		<ApplicationIcon>Resources\as.ico</ApplicationIcon>
 		<Version>0.16.0.0</Version>
 		<AssemblyVersion>0.16.0.0</AssemblyVersion>

@@ -22,6 +22,9 @@ namespace AssetStudio
         private Dictionary<Texture2D, string> textureNameDictionary = new Dictionary<Texture2D, string>();
         private Dictionary<Transform, ImportedFrame> transformDictionary = new Dictionary<Transform, ImportedFrame>();
         Dictionary<uint, string> morphChannelNames = new Dictionary<uint, string>();
+        // Local transform of every frame, in the exported (X-mirrored) coordinate space
+        private Dictionary<ImportedFrame, Matrix4x4> frameLocalMatrices = new Dictionary<ImportedFrame, Matrix4x4>();
+        private static readonly Matrix4x4 mirrorX = Matrix4x4.Scale(new Vector3(-1, 1, 1));
 
         public ModelConverter(GameObject m_GameObject, ImageFormat imageFormat, AnimationClip[] animationList = null)
         {
@@ -51,7 +54,7 @@ namespace AssetStudio
         public ModelConverter(string rootName, List<GameObject> m_GameObjects, ImageFormat imageFormat, AnimationClip[] animationList = null)
         {
             this.imageFormat = imageFormat;
-            RootFrame = CreateFrame(rootName, Vector3.Zero, new Quaternion(0, 0, 0, 0), Vector3.One);
+            RootFrame = CreateFrame(rootName, Vector3.Zero, new Quaternion(0, 0, 0, 1), Vector3.One);
             foreach (var m_GameObject in m_GameObjects)
             {
                 if (m_GameObject.m_Animator != null && animationList == null)
@@ -68,6 +71,7 @@ namespace AssetStudio
                 var m_Transform = m_GameObject.m_Transform;
                 ConvertMeshRenderer(m_Transform);
             }
+            FixSkinBindPoses();
             if (animationList != null)
             {
                 foreach (var animationClip in animationList)
@@ -142,6 +146,7 @@ namespace AssetStudio
             }
 
             ConvertMeshRenderer(m_Transform);
+            FixSkinBindPoses();
         }
 
         private void ConvertMeshRenderer(Transform m_Transform)
@@ -226,7 +231,7 @@ namespace AssetStudio
             return frame;
         }
 
-        private static ImportedFrame CreateFrame(string name, Vector3 t, Quaternion q, Vector3 s)
+        private ImportedFrame CreateFrame(string name, Vector3 t, Quaternion q, Vector3 s)
         {
             var frame = new ImportedFrame();
             frame.Name = name;
@@ -234,11 +239,77 @@ namespace AssetStudio
             return frame;
         }
 
-        private static void SetFrame(ImportedFrame frame, Vector3 t, Quaternion q, Vector3 s)
+        private void SetFrame(ImportedFrame frame, Vector3 t, Quaternion q, Vector3 s)
         {
             frame.LocalPosition = new Vector3(-t.X, t.Y, t.Z);
             frame.LocalRotation = Fbx.QuaternionToEuler(new Quaternion(q.X, -q.Y, -q.Z, q.W));
             frame.LocalScale = s;
+            frameLocalMatrices[frame] = mirrorX * Matrix4x4.TRS(t, NormalizeQuaternion(q), s) * mirrorX;
+        }
+
+        private static Quaternion NormalizeQuaternion(Quaternion q)
+        {
+            var len = (float)Math.Sqrt(q.X * q.X + q.Y * q.Y + q.Z * q.Z + q.W * q.W);
+            if (len < 1e-8f)
+            {
+                return new Quaternion(0, 0, 0, 1);
+            }
+            return new Quaternion(q.X / len, q.Y / len, q.Z / len, q.W / len);
+        }
+
+        /// <summary>
+        /// World matrix of a frame (in exported coordinate space), relative to the exported root.
+        /// </summary>
+        private Matrix4x4 GetFrameWorldMatrix(ImportedFrame frame)
+        {
+            var matrix = Matrix4x4.Identity;
+            while (frame != null)
+            {
+                if (frameLocalMatrices.TryGetValue(frame, out var local))
+                {
+                    matrix = local * matrix;
+                }
+                frame = frame.Parent;
+            }
+            return matrix;
+        }
+
+        /// <summary>
+        /// Unity world matrix of a transform (following the real parent chain, not only exported frames).
+        /// </summary>
+        private static Matrix4x4 GetTransformWorldMatrix(Transform transform)
+        {
+            var matrix = Matrix4x4.Identity;
+            while (transform != null)
+            {
+                var local = Matrix4x4.TRS(transform.m_LocalPosition, NormalizeQuaternion(transform.m_LocalRotation), transform.m_LocalScale);
+                matrix = local * matrix;
+                transform = transform.m_Father.TryGet(out var father) ? father : null;
+            }
+            return matrix;
+        }
+
+        /// <summary>
+        /// Unity allows siblings with identical names, but every lookup in the exporter (meshes, bones,
+        /// animation tracks) is done by path. Duplicate paths made meshes and bones resolve to the wrong
+        /// node, so parts ended up detached or stacked on each other. Give duplicates a unique name.
+        /// Animation and bone-hash lookups by the original name still resolve to the first sibling,
+        /// which matches how Unity itself binds them.
+        /// </summary>
+        private static void AddChildWithUniqueName(ImportedFrame parent, ImportedFrame frame)
+        {
+            var baseName = frame.Name;
+            if (parent.FindChild(baseName, false) != null)
+            {
+                var i = 1;
+                string name;
+                do
+                {
+                    name = $"{baseName}_{i++}";
+                } while (parent.FindChild(name, false) != null);
+                frame.Name = name;
+            }
+            parent.AddChild(frame);
         }
 
         private void ConvertTransforms(Transform trans, ImportedFrame parent)
@@ -250,7 +321,7 @@ namespace AssetStudio
             }
             else
             {
-                parent.AddChild(frame);
+                AddChildWithUniqueName(parent, frame);
             }
             foreach (var pptr in trans.m_Children)
             {
@@ -551,25 +622,229 @@ namespace AssetStudio
                 }
             }
 
-            //TODO combine mesh
             if (combine)
             {
-                meshR.m_GameObject.TryGet(out var m_GameObject);
-                var frame = RootFrame.FindChild(m_GameObject.m_Name);
-                if (frame != null)
+                // Statically batched meshes (and meshes using subset indices) store their vertices in
+                // world space. Previously the exporter "fixed" this by overwriting the transforms of the
+                // renderer and of all of its ancestors, which moved every bone and sibling under them.
+                // Instead, bring the vertices back into the renderer's local space.
+                var worldMatrix = mirrorX * GetTransformWorldMatrix(m_GameObject2.m_Transform) * mirrorX;
+                if (Matrix4x4.TryInvert(worldMatrix, out var worldToLocal))
                 {
-                    frame.LocalPosition = RootFrame.LocalPosition;
-                    frame.LocalRotation = RootFrame.LocalRotation;
-                    while (frame.Parent != null)
+                    var normalMatrix = worldMatrix.Transpose(); // inverse-transpose of worldToLocal
+                    foreach (var vertex in iMesh.VertexList)
                     {
-                        frame = frame.Parent;
-                        frame.LocalPosition = RootFrame.LocalPosition;
-                        frame.LocalRotation = RootFrame.LocalRotation;
+                        vertex.Vertex = worldToLocal.MultiplyPoint3x4(vertex.Vertex);
+                        if (iMesh.hasNormal)
+                        {
+                            vertex.Normal = SafeNormalize(normalMatrix.MultiplyVector(vertex.Normal));
+                        }
+                        if (iMesh.hasTangent)
+                        {
+                            var t = SafeNormalize(worldToLocal.MultiplyVector(new Vector3(vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z)));
+                            vertex.Tangent = new Vector4(t.X, t.Y, t.Z, vertex.Tangent.W);
+                        }
                     }
                 }
             }
 
             MeshList.Add(iMesh);
+        }
+
+        private static Vector3 SafeNormalize(Vector3 v)
+        {
+            var length = v.Length();
+            return length > 1e-12f ? v / length : v;
+        }
+
+        /// <summary>
+        /// Makes the bind pose of all skinned meshes agree with the exported skeleton.
+        ///
+        /// Unity stores a bind pose per mesh, and only uses it relative to the bones at runtime, so
+        /// different SkinnedMeshRenderers sharing a skeleton may have been bound in different poses,
+        /// and the skeleton saved in the prefab/scene may be in yet another pose. FBX importers such as
+        /// Blender's can only keep one rest pose per bone, so meshes whose bind pose differs end up
+        /// detached from the body and bones get nonsensical rest orientations/lengths.
+        ///
+        /// When such a mismatch is found, every skinned mesh is re-bound to the skeleton as exported:
+        /// the vertices are skinned (exactly as Unity renders them) into the current pose, and the bind
+        /// matrices are rebuilt from the exported node transforms. The result looks the same as in
+        /// Unity, and the bind pose, bone nodes and FBX BindPose are consistent for every importer.
+        /// </summary>
+        private void FixSkinBindPoses()
+        {
+            if (RootFrame == null)
+                return;
+
+            var skins = new List<(ImportedMesh mesh, Matrix4x4 meshWorld, Matrix4x4 meshWorldInv, Matrix4x4?[] boneWorlds)>();
+            foreach (var iMesh in MeshList)
+            {
+                if (iMesh.BoneList == null || iMesh.BoneList.Count == 0 || iMesh.Path == null)
+                    continue;
+                var meshFrame = RootFrame.FindFrameByPath(iMesh.Path);
+                if (meshFrame == null)
+                    continue;
+                var meshWorld = GetFrameWorldMatrix(meshFrame);
+                if (!Matrix4x4.TryInvert(meshWorld, out var meshWorldInv))
+                    continue;
+                var boneWorlds = new Matrix4x4?[iMesh.BoneList.Count];
+                for (int i = 0; i < iMesh.BoneList.Count; i++)
+                {
+                    var bonePath = iMesh.BoneList[i].Path;
+                    var boneFrame = bonePath == null ? null : RootFrame.FindFrameByPath(bonePath);
+                    if (boneFrame != null)
+                    {
+                        boneWorlds[i] = GetFrameWorldMatrix(boneFrame);
+                    }
+                }
+                skins.Add((iMesh, meshWorld, meshWorldInv, boneWorlds));
+            }
+            if (skins.Count == 0)
+                return;
+
+            // Is every bind pose already consistent with the exported skeleton?
+            var needsFix = false;
+            foreach (var (iMesh, meshWorld, meshWorldInv, boneWorlds) in skins)
+            {
+                var tolerance = GetMeshTolerance(iMesh);
+                for (int i = 0; i < boneWorlds.Length && !needsFix; i++)
+                {
+                    if (boneWorlds[i] == null)
+                        continue;
+                    var skinMatrix = meshWorldInv * boneWorlds[i].Value * iMesh.BoneList[i].Matrix;
+                    needsFix = !IsNearIdentity(skinMatrix, tolerance);
+                }
+                if (needsFix)
+                    break;
+            }
+            if (!needsFix)
+                return;
+
+            foreach (var (iMesh, meshWorld, meshWorldInv, boneWorlds) in skins)
+            {
+                RebindMesh(iMesh, meshWorld, meshWorldInv, boneWorlds);
+            }
+        }
+
+        private static float GetMeshTolerance(ImportedMesh iMesh)
+        {
+            float maxExtent = 0f;
+            foreach (var v in iMesh.VertexList)
+            {
+                maxExtent = Math.Max(maxExtent, Math.Max(Math.Abs(v.Vertex.X), Math.Max(Math.Abs(v.Vertex.Y), Math.Abs(v.Vertex.Z))));
+            }
+            return 1e-3f * Math.Max(1f, maxExtent);
+        }
+
+        private static bool IsNearIdentity(Matrix4x4 m, float translationTolerance)
+        {
+            for (int row = 0; row < 3; row++)
+            {
+                for (int col = 0; col < 3; col++)
+                {
+                    var expected = row == col ? 1f : 0f;
+                    if (Math.Abs(m[row, col] - expected) > 1e-3f)
+                        return false;
+                }
+                if (Math.Abs(m[row, 3]) > translationTolerance)
+                    return false;
+            }
+            return true;
+        }
+
+        private void RebindMesh(ImportedMesh iMesh, Matrix4x4 meshWorld, Matrix4x4 meshWorldInv, Matrix4x4?[] boneWorlds)
+        {
+            var boneCount = iMesh.BoneList.Count;
+            // Maps a vertex from the mesh's original bind space into the mesh's space in the exported pose
+            var skinMatrices = new Matrix4x4?[boneCount];
+            for (int i = 0; i < boneCount; i++)
+            {
+                if (boneWorlds[i] != null)
+                {
+                    skinMatrices[i] = meshWorldInv * boneWorlds[i].Value * iMesh.BoneList[i].Matrix;
+                }
+            }
+
+            var vertexMatrices = new Matrix4x4?[iMesh.VertexList.Count];
+            for (int j = 0; j < iMesh.VertexList.Count; j++)
+            {
+                var vertex = iMesh.VertexList[j];
+                if (vertex.BoneIndices == null || vertex.Weights == null)
+                    continue;
+                var blended = new Matrix4x4();
+                float totalWeight = 0f;
+                for (int k = 0; k < 4; k++)
+                {
+                    var boneIndex = vertex.BoneIndices[k];
+                    var weight = vertex.Weights[k];
+                    if (weight <= 0f || boneIndex < 0 || boneIndex >= boneCount || skinMatrices[boneIndex] == null)
+                        continue;
+                    blended = blended + skinMatrices[boneIndex].Value * weight;
+                    totalWeight += weight;
+                }
+                if (totalWeight <= 0f)
+                    continue;
+                blended = blended * (1f / totalWeight);
+                vertexMatrices[j] = blended;
+
+                vertex.Vertex = blended.MultiplyPoint3x4(vertex.Vertex);
+                Matrix4x4 normalMatrix = blended;
+                if (Matrix4x4.TryInvert(blended, out var blendedInv))
+                {
+                    normalMatrix = blendedInv.Transpose();
+                }
+                if (iMesh.hasNormal)
+                {
+                    vertex.Normal = SafeNormalize(normalMatrix.MultiplyVector(vertex.Normal));
+                }
+                if (iMesh.hasTangent)
+                {
+                    var t = SafeNormalize(blended.MultiplyVector(new Vector3(vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z)));
+                    vertex.Tangent = new Vector4(t.X, t.Y, t.Z, vertex.Tangent.W);
+                }
+            }
+
+            // Blend shapes are stored as absolute positions plus normal/tangent deltas
+            foreach (var morph in MorphList)
+            {
+                if (morph.Path != iMesh.Path)
+                    continue;
+                foreach (var channel in morph.Channels)
+                {
+                    foreach (var keyframe in channel.KeyframeList)
+                    {
+                        foreach (var morphVertex in keyframe.VertexList)
+                        {
+                            var index = (int)morphVertex.Index;
+                            if (index < 0 || index >= vertexMatrices.Length || vertexMatrices[index] == null)
+                                continue;
+                            var m = vertexMatrices[index].Value;
+                            var v = morphVertex.Vertex;
+                            v.Vertex = m.MultiplyPoint3x4(v.Vertex);
+                            if (keyframe.hasNormals || keyframe.hasTangents)
+                            {
+                                var normalMatrix = Matrix4x4.TryInvert(m, out var mInv) ? mInv.Transpose() : m;
+                                if (keyframe.hasNormals)
+                                    v.Normal = normalMatrix.MultiplyVector(v.Normal);
+                                if (keyframe.hasTangents)
+                                {
+                                    var t = m.MultiplyVector(new Vector3(v.Tangent.X, v.Tangent.Y, v.Tangent.Z));
+                                    v.Tangent = new Vector4(t.X, t.Y, t.Z, v.Tangent.W);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The new bind pose is the exported pose itself
+            for (int i = 0; i < boneCount; i++)
+            {
+                if (boneWorlds[i] != null && Matrix4x4.TryInvert(boneWorlds[i].Value, out var boneWorldInv))
+                {
+                    iMesh.BoneList[i].Matrix = boneWorldInv * meshWorld;
+                }
+            }
         }
 
         private static Mesh GetMesh(Renderer meshR)
@@ -1052,6 +1327,8 @@ namespace AssetStudio
             for (var i = 1; i < skeletonPaths.Count; i++) // start from 1, skip the root transform because it will always be there.
             {
                 var path = skeletonPaths[i];
+                if (string.IsNullOrEmpty(path))
+                    continue;
                 var strs = path.Split('/');
                 string transformName;
                 ImportedFrame parentFrame;
@@ -1068,7 +1345,13 @@ namespace AssetStudio
                 }
                 var skeletonPose = avatar.m_Avatar.m_DefaultPose;
                 var xform = skeletonPose.m_X[i];
-                var frame = RootFrame.FindChild(transformName);
+                if (parentFrame == null)
+                    continue;
+                // Look the frame up by its full path first. Looking it up by name anywhere in the tree
+                // picked the wrong transform whenever two bones shared a name, and then moved it under
+                // another parent. Exposed transforms of an optimized hierarchy sit directly under the
+                // root, so fall back to a direct child with that name.
+                var frame = RootFrame.FindRelativeFrameWithPath(path) ?? RootFrame.FindChild(transformName, false);
                 if (frame != null)
                 {
                     SetFrame(frame, xform.t, xform.q, xform.s);
