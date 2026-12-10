@@ -11,26 +11,50 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded runs on the same branch or PR (but never on master).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  FBX_SDK_URL: https://damassets.autodesk.net/content/dam/autodesk/www/adn/fbx/2020-2-1/fbx202021_fbxsdk_vs2019_win.exe
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-dotnet@v6
+      # Actions are pinned to commit SHAs; Dependabot keeps them and the version comments current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          dotnet-version: 10.0.x
+          persist-credentials: false
 
-      - uses: microsoft/setup-msbuild@v3
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3.0.0
+
+      - name: Cache FBX SDK installer
+        id: fbx-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fbx/fbxsdk.exe
+          key: fbxsdk-2020.2.1-vs2019-win
 
       - name: Download FBX SDK
+        if: steps.fbx-cache.outputs.cache-hit != 'true'
         run: |
-          md fbx
-          cd fbx
-          Invoke-WebRequest "https://damassets.autodesk.net/content/dam/autodesk/www/adn/fbx/2020-2-1/fbx202021_fbxsdk_vs2019_win.exe" -OutFile "fbxsdk.exe"
-          Start-Process -FilePath "fbxsdk.exe" /S -Wait
-          cd ..
+          New-Item -ItemType Directory -Force fbx | Out-Null
+          Invoke-WebRequest $env:FBX_SDK_URL -OutFile fbx/fbxsdk.exe
+
+      - name: Install FBX SDK
+        run: Start-Process -FilePath fbx/fbxsdk.exe -ArgumentList /S -Wait
 
       # Build both native DLLs for x86 and x64 so the app works in either process bitness.
       - name: Build native libraries
@@ -46,8 +70,9 @@ jobs:
         run: msbuild /restore /t:AssetStudioGUI:publish /p:Configuration=Release /p:SelfContained=false /verbosity:minimal
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AssetStudio.net10
           path: AssetStudioGUI/bin/Release/net10.0-windows/publish
           if-no-files-found: error
+          retention-days: 30
