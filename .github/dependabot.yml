@@ -12,12 +12,12 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # net472 builds are pinned to OpenTK 3.x (OpenTK 4 has no .NET Framework
-      # support) and need the OpenTK 3 GLControl; the net5/net6 builds use 4.x.
-      - dependency-name: "OpenTK"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "OpenTK.GLControl"
-        update-types: ["version-update:semver-major"]
+      # ImageSharp 3.2+ and ImageSharp.Drawing 2.2+ refuse to build without a
+      # Six Labors license key, so stay on the last versions that build freely.
+      - dependency-name: "SixLabors.ImageSharp"
+        versions: [">= 3.2.0"]
+      - dependency-name: "SixLabors.ImageSharp.Drawing"
+        versions: [">= 2.2.0"]
 
   # Actions used in .github/workflows
   - package-ecosystem: "github-actions"
