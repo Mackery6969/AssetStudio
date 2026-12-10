@@ -246,6 +246,23 @@ namespace AssetStudio
             }
         }
 
+        /// <summary>
+        /// Builds the virtual path of a zip entry under "&lt;zip folder&gt;/&lt;zip name&gt;/".
+        /// Entry names come from the archive, so reject names such as "../../x" or
+        /// absolute paths that would resolve outside that folder (Zip Slip).
+        /// </summary>
+        private static string GetZipEntryPath(FileReader zipReader, string entryName)
+        {
+            string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(zipReader.FullPath), zipReader.FileName));
+            string rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar.ToString()) ? root : root + Path.DirectorySeparatorChar;
+            string fullPath = Path.GetFullPath(Path.Combine(root, entryName));
+            if (!fullPath.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Zip entry \"{entryName}\" points outside the archive.");
+            }
+            return fullPath;
+        }
+
         private void LoadZipFile(FileReader reader)
         {
             Logger.Info("Loading " + reader.FileName);
@@ -260,8 +277,10 @@ namespace AssetStudio
                     {
                         if (entry.Name.Contains(".split"))
                         {
+                            // keep zip-style '/' separators so the key matches archive.GetEntry()
                             string baseName = Path.GetFileNameWithoutExtension(entry.Name);
-                            string basePath = Path.Combine(Path.GetDirectoryName(entry.FullName), baseName);
+                            int lastSlash = entry.FullName.LastIndexOf('/');
+                            string basePath = lastSlash >= 0 ? entry.FullName.Substring(0, lastSlash + 1) + baseName : baseName;
                             if (!splitFiles.Contains(basePath))
                             {
                                 splitFiles.Add(basePath);
@@ -293,7 +312,8 @@ namespace AssetStudio
                                 }
                             }
                             splitStream.Seek(0, SeekOrigin.Begin);
-                            FileReader entryReader = new FileReader(basePath, splitStream);
+                            string splitPath = GetZipEntryPath(reader, basePath);
+                            FileReader entryReader = new FileReader(splitPath, splitStream);
                             LoadFile(entryReader);
                         }
                         catch (Exception e)
@@ -307,7 +327,7 @@ namespace AssetStudio
                     {
                         try
                         {
-                            string dummyPath = Path.Combine(Path.GetDirectoryName(reader.FullPath), reader.FileName, entry.FullName);
+                            string dummyPath = GetZipEntryPath(reader, entry.FullName);
                             // create a new stream
                             // - to store the deflated stream in
                             // - to keep the data for later extraction
