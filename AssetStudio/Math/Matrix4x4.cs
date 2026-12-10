@@ -237,5 +237,126 @@ namespace AssetStudio
             m.M03 = 0.0F; m.M13 = 0.0F; m.M23 = 0.0F; m.M33 = 1.0F;
             return m;
         }
+
+        public static Matrix4x4 Identity => Scale(Vector3.One);
+
+        /// <summary>
+        /// Builds a translation * rotation * scale matrix, matching Unity's Matrix4x4.TRS.
+        /// </summary>
+        public static Matrix4x4 TRS(Vector3 t, Quaternion q, Vector3 s)
+        {
+            return Translate(t) * Rotate(q) * Scale(s);
+        }
+
+        public Vector3 MultiplyPoint3x4(Vector3 p)
+        {
+            return new Vector3(
+                M00 * p.X + M01 * p.Y + M02 * p.Z + M03,
+                M10 * p.X + M11 * p.Y + M12 * p.Z + M13,
+                M20 * p.X + M21 * p.Y + M22 * p.Z + M23);
+        }
+
+        public Vector3 MultiplyVector(Vector3 v)
+        {
+            return new Vector3(
+                M00 * v.X + M01 * v.Y + M02 * v.Z,
+                M10 * v.X + M11 * v.Y + M12 * v.Z,
+                M20 * v.X + M21 * v.Y + M22 * v.Z);
+        }
+
+        public Matrix4x4 Transpose()
+        {
+            var r = new Matrix4x4();
+            for (int i = 0; i < 4; i++)
+            {
+                for (int j = 0; j < 4; j++)
+                {
+                    r[i, j] = this[j, i];
+                }
+            }
+            return r;
+        }
+
+        public static Matrix4x4 operator +(Matrix4x4 lhs, Matrix4x4 rhs)
+        {
+            var r = new Matrix4x4();
+            for (int i = 0; i < 16; i++)
+            {
+                r[i] = lhs[i] + rhs[i];
+            }
+            return r;
+        }
+
+        public static Matrix4x4 operator *(Matrix4x4 lhs, float f)
+        {
+            var r = new Matrix4x4();
+            for (int i = 0; i < 16; i++)
+            {
+                r[i] = lhs[i] * f;
+            }
+            return r;
+        }
+
+        /// <summary>
+        /// General 4x4 inverse (Gauss-Jordan with partial pivoting, computed in double precision).
+        /// Returns false if the matrix is singular.
+        /// </summary>
+        public static bool TryInvert(Matrix4x4 m, out Matrix4x4 result)
+        {
+            var a = new double[4, 8];
+            for (int i = 0; i < 4; i++)
+            {
+                for (int j = 0; j < 4; j++)
+                {
+                    a[i, j] = m[i, j];
+                    a[i, j + 4] = i == j ? 1.0 : 0.0;
+                }
+            }
+            for (int c = 0; c < 4; c++)
+            {
+                int pivot = c;
+                for (int r = c + 1; r < 4; r++)
+                {
+                    if (Math.Abs(a[r, c]) > Math.Abs(a[pivot, c]))
+                        pivot = r;
+                }
+                if (Math.Abs(a[pivot, c]) < 1e-12)
+                {
+                    result = Identity;
+                    return false;
+                }
+                if (pivot != c)
+                {
+                    for (int j = 0; j < 8; j++)
+                    {
+                        var tmp = a[c, j];
+                        a[c, j] = a[pivot, j];
+                        a[pivot, j] = tmp;
+                    }
+                }
+                var inv = 1.0 / a[c, c];
+                for (int j = 0; j < 8; j++)
+                    a[c, j] *= inv;
+                for (int r = 0; r < 4; r++)
+                {
+                    if (r == c)
+                        continue;
+                    var f = a[r, c];
+                    if (f == 0.0)
+                        continue;
+                    for (int j = 0; j < 8; j++)
+                        a[r, j] -= f * a[c, j];
+                }
+            }
+            result = new Matrix4x4();
+            for (int i = 0; i < 4; i++)
+            {
+                for (int j = 0; j < 4; j++)
+                {
+                    result[i, j] = (float)a[i, j + 4];
+                }
+            }
+            return true;
+        }
     }
 }

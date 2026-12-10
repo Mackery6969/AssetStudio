@@ -228,19 +228,20 @@ namespace AssetStudio.FbxInterop
 
                     foreach (var bone in boneList)
                     {
+                        var cluster = IntPtr.Zero;
+
                         if (bone.Path != null)
                         {
                             var frame = rootFrame.FindFrameByPath(bone.Path);
-                            var boneNode = _frameToNode[frame];
 
-                            var cluster = AsFbxMeshCreateCluster(_pContext, boneNode);
+                            // The bone may be missing from the hierarchy, or filtered out of the export
+                            if (frame != null && _frameToNode.TryGetValue(frame, out var boneNode) && boneNode != IntPtr.Zero)
+                            {
+                                cluster = AsFbxMeshCreateCluster(_pContext, boneNode);
+                            }
+                        }
 
-                            AsFbxMeshAddCluster(pClusterArray, cluster);
-                        }
-                        else
-                        {
-                            AsFbxMeshAddCluster(pClusterArray, IntPtr.Zero);
-                        }
+                        AsFbxMeshAddCluster(pClusterArray, cluster);
                     }
                 }
 
@@ -518,7 +519,10 @@ namespace AssetStudio.FbxInterop
                     continue;
                 }
 
-                var pNode = _frameToNode[frame];
+                if (!_frameToNode.TryGetValue(frame, out var pNode) || pNode == IntPtr.Zero)
+                {
+                    continue;
+                }
 
                 AsFbxAnimLoadCurves(pNode, pAnimContext);
 
@@ -591,7 +595,10 @@ namespace AssetStudio.FbxInterop
                     continue;
                 }
 
-                var pNode = _frameToNode[frame];
+                if (!_frameToNode.TryGetValue(frame, out var pNode) || pNode == IntPtr.Zero)
+                {
+                    continue;
+                }
 
                 var pMorphContext = IntPtr.Zero;
 
