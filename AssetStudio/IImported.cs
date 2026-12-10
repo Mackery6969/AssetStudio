@@ -62,15 +62,30 @@ namespace AssetStudio
 
         public ImportedFrame FindFrameByPath(string path)
         {
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
             var name = path.Substring(path.LastIndexOf('/') + 1);
+            ImportedFrame suffixMatch = null;
             foreach (var frame in FindChilds(name))
             {
-                if (frame.Path.EndsWith(path, StringComparison.Ordinal))
+                var framePath = frame.Path;
+                if (framePath == path)
                 {
+                    // An exact match always wins
                     return frame;
                 }
+                // Only accept a suffix match on a path-segment boundary, so "A/B" doesn't match "X/YA/B"
+                if (suffixMatch == null
+                    && framePath.Length > path.Length
+                    && framePath[framePath.Length - path.Length - 1] == '/'
+                    && framePath.EndsWith(path, StringComparison.Ordinal))
+                {
+                    suffixMatch = frame;
+                }
             }
-            return null;
+            return suffixMatch;
         }
 
         public ImportedFrame FindRelativeFrameWithPath(string path)
