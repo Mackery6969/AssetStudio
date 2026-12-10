@@ -1,0 +1,30 @@
+version: 2
+updates:
+  # NuGet packages referenced by the projects in AssetStudio.sln
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      nuget-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # net472 builds are pinned to OpenTK 3.x (OpenTK 4 has no .NET Framework
+      # support) and need the OpenTK 3 GLControl; the net5/net6 builds use 4.x.
+      - dependency-name: "OpenTK"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "OpenTK.GLControl"
+        update-types: ["version-update:semver-major"]
+
+  # Actions used in .github/workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
