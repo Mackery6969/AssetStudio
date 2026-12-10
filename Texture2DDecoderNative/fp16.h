@@ -2,7 +2,11 @@
 #ifndef FP16_H
 #define FP16_H
 
+// Third-party header: silence its float-to-int conversion warning (C4244).
+#pragma warning(push)
+#pragma warning(disable: 4244)
 #include "fp16/fp16.h"
+#pragma warning(pop)
 
 #endif /* FP16_H */
 
