@@ -1,7 +1,11 @@
 #include "unitycrunch.h"
 #include <stdint.h>
 #include <algorithm>
+// Third-party header: silence its signed/unsigned and narrowing warnings.
+#pragma warning(push)
+#pragma warning(disable: 4018 4244)
 #include "unitycrunch/crn_decomp.h"
+#pragma warning(pop)
 
 bool unity_crunch_unpack_level(const uint8_t* data, uint32_t data_size, uint32_t level_index, void** ret, uint32_t* ret_size) {
 	unitycrnd::crn_texture_info tex_info;

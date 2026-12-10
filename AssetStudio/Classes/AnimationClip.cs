@@ -356,7 +356,10 @@ namespace AssetStudio
         }
     }
 
+    // Named after Unity's serialized type; renaming it would change the public API.
+#pragma warning disable CS8981
     public class xform
+#pragma warning restore CS8981
     {
         public Vector3 t;
         public Quaternion q;
