@@ -6,6 +6,15 @@
     <Deterministic>true</Deterministic>
   </PropertyGroup>
 
+  <!-- One version for every project. Release builds pass /p:Version from the git tag (e.g. v0.17.0-beta.1). -->
+  <PropertyGroup>
+    <VersionPrefix>0.17.0</VersionPrefix>
+    <AssemblyVersion>$(VersionPrefix).0</AssemblyVersion>
+    <FileVersion>$(VersionPrefix).0</FileVersion>
+    <!-- Keep the commit hash out of the version shown in the window title. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
   <PropertyGroup Condition=" '$(GITHUB_ACTIONS)' == 'true' ">
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
     <RestoreLockedMode>true</RestoreLockedMode>

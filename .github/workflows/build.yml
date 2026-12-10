@@ -3,6 +3,8 @@ name: AssetStudioBuild
 on:
   push:
     branches: [ master ]
+    # Pushing a version tag (v0.17.0, v0.17.0-beta.1, ...) builds it and drafts a GitHub release.
+    tags: [ 'v*' ]
   pull_request:
     branches: [ master ]
 
@@ -11,10 +13,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on the same branch or PR (but never on master).
+# Cancel superseded runs on the same PR (never on master or tags).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_NOLOGO: true
@@ -66,8 +68,24 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      # On a tag, stamp the build with the tag's version; otherwise use the default from Directory.Build.props.
+      - name: Work out version
+        id: version
+        shell: pwsh
+        run: |
+          $props = ''
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$') {
+              Write-Error "Tag '$env:GITHUB_REF_NAME' is not a version like v1.2.3 or v1.2.3-beta.1"
+              exit 1
+            }
+            $props = "/p:VersionPrefix=$($Matches[1])"
+            if ($Matches[2]) { $props += " /p:VersionSuffix=$($Matches[2])" }
+          }
+          "props=$props" >> $env:GITHUB_OUTPUT
+
       - name: Publish AssetStudioGUI
-        run: msbuild /restore /t:AssetStudioGUI:publish /p:Configuration=Release /p:SelfContained=false /verbosity:minimal
+        run: msbuild /restore /t:AssetStudioGUI:publish /p:Configuration=Release /p:SelfContained=false ${{ steps.version.outputs.props }} /verbosity:minimal
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -76,3 +94,42 @@ jobs:
           path: AssetStudioGUI/bin/Release/net10.0-windows/publish
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: AssetStudio.net10
+          path: publish
+
+      - name: Package
+        run: |
+          # The csproj copies the native DLLs with ContinueOnError, so make sure none went missing.
+          for f in AssetStudioGUI.exe {x86,x64}/AssetStudioFBXNative.dll {x86,x64}/Texture2DDecoderNative.dll {x86,x64}/fmod.dll; do
+            [[ -f "publish/$f" ]] || { echo "::error::Missing $f in the build output"; exit 1; }
+          done
+          cd publish
+          zip -r -9 "../AssetStudioGUI-${GITHUB_REF_NAME}-net10-win.zip" .
+
+      # Creates a draft so the release can be checked before it goes public.
+      # Notes come from .github/release-notes/<tag>.md when present, otherwise GitHub generates them.
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          args=(--draft --title "AssetStudioGUI ${GITHUB_REF_NAME}" --verify-tag)
+          if [[ -f "$notes" ]]; then args+=(--notes-file "$notes"); else args+=(--generate-notes); fi
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "AssetStudioGUI-${GITHUB_REF_NAME}-net10-win.zip" "${args[@]}"
