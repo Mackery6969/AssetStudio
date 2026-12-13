@@ -21,6 +21,10 @@ AssetStudio is a tool for exploring, extracting and exporting assets and assetbu
   * **MonoBehaviour** : json
   * **Animator** : export to FBX file with bound AnimationClip
 
+## Download
+
+Get the latest build from the [Releases](https://github.com/Mackery6969/AssetStudio/releases) page.
+
 ## Requirements
 
 - [.NET Desktop Runtime 10.0](https://dotnet.microsoft.com/download/dotnet/10.0)

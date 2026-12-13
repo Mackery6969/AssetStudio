@@ -7,9 +7,6 @@
 		<!-- Lets the project restore on Linux, e.g. GitHub dependency submission and Dependabot. -->
 		<EnableWindowsTargeting>true</EnableWindowsTargeting>
 		<ApplicationIcon>Resources\as.ico</ApplicationIcon>
-		<Version>0.16.0.0</Version>
-		<AssemblyVersion>0.16.0.0</AssemblyVersion>
-		<FileVersion>0.16.0.0</FileVersion>
 		<Copyright>Copyright © Perfare 2018-2022</Copyright>
 		<DebugType>embedded</DebugType>
 	</PropertyGroup>
