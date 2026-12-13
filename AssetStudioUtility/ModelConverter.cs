@@ -711,7 +711,7 @@ namespace AssetStudio
                 {
                     if (boneWorlds[i] == null)
                         continue;
-                    var skinMatrix = meshWorldInv * boneWorlds[i].Value * iMesh.BoneList[i].Matrix;
+                    var skinMatrix = meshWorldInv * boneWorlds[i].Value * GetBindPose(iMesh.BoneList[i]);
                     needsFix = !IsNearIdentity(skinMatrix, tolerance);
                 }
                 if (needsFix)
@@ -725,6 +725,16 @@ namespace AssetStudio
                 RebindMesh(iMesh, meshWorld, meshWorldInv, boneWorlds);
             }
         }
+
+        /// <summary>
+        /// ImportedBone.Matrix holds the bind pose transposed: Unity serializes matrices row by row,
+        /// but Matrix4x4 reads them column by column, and the FBX exporter relies on that layout
+        /// (FbxAMatrix keeps the translation in its last row). The math here uses column vectors
+        /// (M * v, translation in the last column, like Matrix4x4.TRS), so convert on the way in and out.
+        /// </summary>
+        private static Matrix4x4 GetBindPose(ImportedBone bone) => bone.Matrix.Transpose();
+
+        private static void SetBindPose(ImportedBone bone, Matrix4x4 bindPose) => bone.Matrix = bindPose.Transpose();
 
         private static float GetMeshTolerance(ImportedMesh iMesh)
         {
@@ -761,7 +771,7 @@ namespace AssetStudio
             {
                 if (boneWorlds[i] != null)
                 {
-                    skinMatrices[i] = meshWorldInv * boneWorlds[i].Value * iMesh.BoneList[i].Matrix;
+                    skinMatrices[i] = meshWorldInv * boneWorlds[i].Value * GetBindPose(iMesh.BoneList[i]);
                 }
             }
 
@@ -842,7 +852,7 @@ namespace AssetStudio
             {
                 if (boneWorlds[i] != null && Matrix4x4.TryInvert(boneWorlds[i].Value, out var boneWorldInv))
                 {
-                    iMesh.BoneList[i].Matrix = boneWorldInv * meshWorld;
+                    SetBindPose(iMesh.BoneList[i], boneWorldInv * meshWorld);
                 }
             }
         }
